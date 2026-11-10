@@ -13,7 +13,7 @@ import uuid
 from pathlib import Path
 
 TYPES = ["Série", "Article", "Vidéo"]
-STATUTS = ["À voir", "En cours", "Terminé", "Abandonné"]
+STATUTS = ["À voir", "En cours", "Terminé", "En attente"]
 
 
 def element_normalise(brut):
@@ -26,6 +26,8 @@ def element_normalise(brut):
 
     type_contenu = brut.get("type")
     statut = brut.get("statut")
+    if statut == "Abandonné":
+        statut = "En attente"
 
     informations = brut.get("informations")
     if informations is None:

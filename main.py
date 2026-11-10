@@ -2,20 +2,16 @@
 """Ma bibliothèque — version Android (Kivy).
 
 Champs : titre, type, statut, informations (texte libre) et résumé.
-Les anciennes fiches (auteur, note, tags, avis) restent compatibles : les tags
-deviennent « Informations », l'avis devient « Résumé ».
-
-Les données sont enregistrées dans un fichier JSON privé de l'application
-(dossier « user_data_dir »). Aucune connexion Internet n'est nécessaire.
-
-Pour tester sur un ordinateur : python main.py
-Pour construire l'APK Android : voir LISEZMOI.md.
+Un écran de lecture défilable permet de lire les résumés longs, et deux
+boutons Exporter/Importer sauvegardent ou restaurent les fiches (copier-coller).
 """
 
+import json
 import uuid
 from pathlib import Path
 
 from kivy.app import App
+from kivy.core.clipboard import Clipboard
 from kivy.core.window import Window
 from kivy.graphics import Color, RoundedRectangle
 from kivy.metrics import dp, sp
@@ -27,7 +23,7 @@ from kivy.uix.scrollview import ScrollView
 from kivy.uix.spinner import Spinner
 from kivy.uix.textinput import TextInput
 
-from donnees import STATUTS, TYPES, charger, sauvegarder
+from donnees import STATUTS, TYPES, charger, element_normalise, sauvegarder
 
 FOND = (0.09, 0.10, 0.13, 1)
 CARTE = (0.15, 0.17, 0.22, 1)
@@ -58,6 +54,30 @@ def etiquette(contenu, taille, couleur, hauteur, centree=False, couper=False):
     label.bind(size=ajuster)
     ajuster()
     return label
+
+
+class LabelTexte(Label):
+    """Label qui se replie et grandit tout seul (pour la lecture)."""
+
+    def __init__(self, texte, taille, couleur, **kwargs):
+        super().__init__(
+            text=texte,
+            font_size=taille,
+            color=couleur,
+            size_hint_y=None,
+            halign="left",
+            valign="top",
+            **kwargs,
+        )
+        self.bind(width=self._sur_largeur)
+        self.bind(texture_size=self._sur_texture)
+        self._sur_largeur()
+
+    def _sur_largeur(self, *_args):
+        self.text_size = (max(dp(1), self.width), None)
+
+    def _sur_texture(self, *_args):
+        self.height = max(dp(1), self.texture_size[1])
 
 
 class Carte(BoxLayout):
@@ -112,14 +132,14 @@ class Carte(BoxLayout):
         self.add_widget(colonne)
 
         bouton = Button(
-            text="Modifier",
+            text="Lire",
             size_hint=(None, 1),
             width=dp(84),
             background_normal="",
             background_down="",
             background_color=ACCENT,
             color=(1, 1, 1, 1),
-            font_size=sp(12),
+            font_size=sp(13),
         )
         bouton.bind(on_release=lambda _bouton: ouvrir(contenu))
         self.add_widget(bouton)
@@ -127,6 +147,74 @@ class Carte(BoxLayout):
     def _placer(self, *_args):
         self.fond.pos = self.pos
         self.fond.size = self.size
+
+
+class Lecteur(Popup):
+    """Écran de lecture défilable : tout le contenu, même un long résumé."""
+
+    def __init__(self, application, contenu, **kwargs):
+        super().__init__(
+            title="Lire la fiche",
+            size_hint=(0.95, 0.92),
+            background_color=FOND,
+            separator_color=ACCENT,
+            title_size=sp(16),
+            **kwargs,
+        )
+        self.application = application
+        self.contenu = contenu
+
+        racine = BoxLayout(
+            orientation="vertical", spacing=dp(6), padding=[dp(10), dp(8), dp(10), dp(8)]
+        )
+        scroll = ScrollView(bar_width=dp(3), bar_color=ACCENT)
+        boite = BoxLayout(
+            orientation="vertical",
+            size_hint_y=None,
+            spacing=dp(8),
+            padding=[dp(4), dp(4), dp(4), dp(4)],
+        )
+        boite.bind(minimum_height=boite.setter("height"))
+
+        boite.add_widget(LabelTexte(contenu["titre"], sp(20), TEXTE))
+        boite.add_widget(
+            LabelTexte(f"{contenu['type']} · {contenu['statut']}", sp(13), GRIS)
+        )
+        boite.add_widget(LabelTexte("Informations", sp(12), ACCENT))
+        boite.add_widget(LabelTexte(contenu["informations"] or "—", sp(13), GRIS))
+        boite.add_widget(LabelTexte("Résumé", sp(12), ACCENT))
+        boite.add_widget(LabelTexte(contenu["resume"] or "—", sp(14), TEXTE))
+        scroll.add_widget(boite)
+
+        barre = BoxLayout(
+            orientation="horizontal", size_hint_y=None, height=dp(52), spacing=dp(8)
+        )
+        fermer = Button(
+            text="Fermer",
+            background_normal="",
+            background_down="",
+            background_color=CARTE,
+            font_size=sp(14),
+        )
+        fermer.bind(on_release=lambda _bouton: self.dismiss())
+        modifier = Button(
+            text="Modifier",
+            background_normal="",
+            background_down="",
+            background_color=ACCENT,
+            font_size=sp(14),
+        )
+        modifier.bind(on_release=self._modifier)
+        barre.add_widget(fermer)
+        barre.add_widget(modifier)
+
+        racine.add_widget(scroll)
+        racine.add_widget(barre)
+        self.content = racine
+
+    def _modifier(self, *_args):
+        self.dismiss()
+        self.application._ouvrir(self.contenu)
 
 
 class Confirmation(Popup):
@@ -241,7 +329,7 @@ class Formulaire(Popup):
         champs.add_widget(self.champ_informations)
 
         champs.add_widget(etiquette("Résumé", sp(12), GRIS, dp(18)))
-        self.champ_resume = self._zone(
+        self.champ_resume = self._zone_defilante(
             contenu["resume"] if contenu else "",
             dp(180),
             "Ton résumé en quelques lignes…",
@@ -319,6 +407,27 @@ class Formulaire(Popup):
             cursor_color=ACCENT,
             padding=[dp(8), dp(8)],
         )
+
+    def _zone_defilante(self, texte, hauteur_min, aide):
+        """Zone multiligne qui grandit avec le texte : on peut tout relire."""
+        zone = TextInput(
+            text=texte,
+            hint_text=aide,
+            multiline=True,
+            size_hint_y=None,
+            height=hauteur_min,
+            font_size=sp(14),
+            background_color=CHAMP,
+            foreground_color=TEXTE,
+            cursor_color=ACCENT,
+            padding=[dp(8), dp(8)],
+        )
+
+        def ajuster(instance, minimum):
+            instance.height = max(hauteur_min, minimum)
+
+        zone.bind(minimum_height=ajuster)
+        return zone
 
     def _enregistrer(self, *_args):
         titre = self.champ_titre.text.strip()
@@ -428,6 +537,29 @@ class Bibliotheque(App):
         self.barre_stats = etiquette("", sp(11.5), GRIS, dp(20))
         self.racine.add_widget(self.barre_stats)
 
+        outils = BoxLayout(
+            orientation="horizontal", size_hint_y=None, height=dp(42), spacing=dp(8)
+        )
+        bouton_export = Button(
+            text="Exporter",
+            background_normal="",
+            background_down="",
+            background_color=CARTE,
+            font_size=sp(13),
+        )
+        bouton_export.bind(on_release=self.exporter)
+        bouton_import = Button(
+            text="Importer",
+            background_normal="",
+            background_down="",
+            background_color=CARTE,
+            font_size=sp(13),
+        )
+        bouton_import.bind(on_release=self._ouvrir_import)
+        outils.add_widget(bouton_export)
+        outils.add_widget(bouton_import)
+        self.racine.add_widget(outils)
+
         self.bouton_ajouter = Button(
             text="+ Ajouter un contenu",
             size_hint_y=None,
@@ -454,7 +586,7 @@ class Bibliotheque(App):
         self.filtre_statut = valeur
         self._rafraichir()
 
-    # -- données -----------------------------------------------------------
+    # -- affichage ---------------------------------------------------------
 
     def _rafraichir(self, *_args):
         requete = self.champ_recherche.text.strip().casefold()
@@ -483,7 +615,7 @@ class Bibliotheque(App):
         self.conteneur.clear_widgets()
         if affiches:
             for contenu in affiches:
-                self.conteneur.add_widget(Carte(contenu, self._ouvrir))
+                self.conteneur.add_widget(Carte(contenu, self._lire))
         else:
             if self.contenus:
                 message = (
@@ -507,8 +639,13 @@ class Bibliotheque(App):
             f"{termines} terminé{'s' if termines != 1 else ''}"
         )
 
+    def _lire(self, contenu):
+        Lecteur(self, contenu).open()
+
     def _ouvrir(self, contenu):
         Formulaire(self, contenu).open()
+
+    # -- données -----------------------------------------------------------
 
     def enregistrer(self, donnees, contenu=None):
         if contenu is None:
@@ -543,6 +680,121 @@ class Bibliotheque(App):
                 separator_color=ROUGE,
             ).open()
         self._rafraichir()
+
+    # -- sauvegarde / restauration -----------------------------------------
+
+    def sauvegarde_texte(self):
+        return json.dumps(self.contenus, ensure_ascii=False, indent=2)
+
+    def exporter(self, *_args):
+        texte = self.sauvegarde_texte()
+        Clipboard.copy(texte)
+        self._info(
+            "Exporter",
+            "La sauvegarde a été copiée dans le presse-papiers.\n\n"
+            "Colle-la (appui long → Coller, ou Ctrl+V) dans une note, "
+            "un brouillon d'e-mail ou un fichier pour la conserver.\n\n"
+            f"{len(self.contenus)} fiche(s) sauvegardée(s).",
+        )
+
+    def importer_texte(self, texte):
+        """Restaure des fiches depuis un texte JSON. Renvoie le nombre importé."""
+        try:
+            brut = json.loads(texte)
+        except ValueError as erreur:
+            raise ValueError("Le texte n'est pas une sauvegarde valide (JSON).") from erreur
+        if isinstance(brut, dict):
+            brut = brut.get("contenus", [])
+        if not isinstance(brut, list):
+            raise ValueError("La sauvegarde n'a pas le format attendu.")
+        nouveaux = [element_normalise(element) for element in brut]
+        nouveaux = [element for element in nouveaux if element]
+        if not nouveaux:
+            raise ValueError("Aucune fiche lisible dans cette sauvegarde.")
+        index = {
+            contenu["id"]: position for position, contenu in enumerate(self.contenus)
+        }
+        for contenu in nouveaux:
+            if contenu["id"] in index:
+                self.contenus[index[contenu["id"]]] = contenu
+            else:
+                index[contenu["id"]] = len(self.contenus)
+                self.contenus.append(contenu)
+        self._sauvegarder()
+        return len(nouveaux)
+
+    def _ouvrir_import(self, *_args):
+        racine = BoxLayout(
+            orientation="vertical",
+            spacing=dp(8),
+            padding=[dp(10), dp(8), dp(10), dp(8)],
+        )
+        zone = TextInput(
+            hint_text="Colle ici la sauvegarde (texte JSON)…",
+            multiline=True,
+            size_hint_y=None,
+            height=dp(220),
+            font_size=sp(13),
+            background_color=CHAMP,
+            foreground_color=TEXTE,
+            cursor_color=ACCENT,
+            padding=[dp(8), dp(8)],
+        )
+        erreur = etiquette("", sp(12), ROUGE, dp(22))
+        boutons = BoxLayout(
+            orientation="horizontal", size_hint_y=None, height=dp(48), spacing=dp(8)
+        )
+        annuler = Button(
+            text="Annuler",
+            background_normal="",
+            background_down="",
+            background_color=CARTE,
+            font_size=sp(14),
+        )
+        valider = Button(
+            text="Importer",
+            background_normal="",
+            background_down="",
+            background_color=ACCENT,
+            font_size=sp(14),
+        )
+        boite = Popup(
+            title="Importer une sauvegarde",
+            content=racine,
+            size_hint=(0.95, 0.85),
+            background_color=FOND,
+            separator_color=ACCENT,
+        )
+
+        def fermer(*_args):
+            boite.dismiss()
+
+        def importer(*_args):
+            try:
+                nombre = self.importer_texte(zone.text)
+            except ValueError as erreur_texte:
+                erreur.text = str(erreur_texte)
+                return
+            boite.dismiss()
+            self._info("Import terminé", f"{nombre} fiche(s) importée(s).")
+
+        annuler.bind(on_release=fermer)
+        valider.bind(on_release=importer)
+        boutons.add_widget(annuler)
+        boutons.add_widget(valider)
+        racine.add_widget(zone)
+        racine.add_widget(erreur)
+        racine.add_widget(boutons)
+        boite.open()
+
+    def _info(self, titre, message):
+        Popup(
+            title=titre,
+            content=etiquette(message, sp(13), TEXTE, dp(180), centree=True),
+            size_hint=(0.9, 0.45),
+            background_color=FOND,
+            separator_color=ACCENT,
+        ).open()
 
 
 if __name__ == "__main__":

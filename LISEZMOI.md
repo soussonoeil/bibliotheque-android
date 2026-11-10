@@ -2,7 +2,9 @@
 
 Application Android pour garder une trace des **séries**, **articles** et **vidéos** que tu regardes ou lis : titre, type, statut, **informations** (texte libre) et **résumé**. La recherche, les filtres et les statistiques sont aussi de la partie.
 
-Les anciennes fiches (avec auteur, note, tags et avis) restent compatibles : les tags deviennent le texte d'Informations, l'avis devient le Résumé.
+Un bouton **Lire** ouvre un écran défilable pour les résumés longs, et les boutons **Exporter / Importer** permettent de sauvegarder les fiches par copier-coller.
+
+Les anciennes fiches (avec auteur, note, tags et avis) restent compatibles : les tags deviennent le texte d'Informations, l'avis devient le Résumé ; « Abandonné » devient « En attente ».
 
 ## À savoir avant de commencer
 
@@ -80,23 +82,30 @@ bibliotheque-android/
 
 - **+ Ajouter un contenu** : ouvre la fiche (seul le titre est obligatoire).
 - **Modifier** sur une fiche : change ce que tu veux, puis **Enregistrer**.
+- **Lire** : ouvre un écran défilable avec le titre, les informations et le résumé complet (pratique pour les longs résumés).
 - **Supprimer** dans la fiche (une confirmation est demandée).
 - **Informations** : texte libre (thèmes, contexte, liens, détails…).
-- **Résumé** : ton avis en quelques lignes.
+- **Résumé** : ton avis en quelques lignes ; le champ grandit automatiquement avec le texte, et le formulaire défile.
+- **Statuts** : À voir, En cours, Terminé, **En attente**.
 - **Recherche** : tape un mot ; **filtres Type / Statut** pour trier.
 - **Statistiques** en bas : nombre de contenus et nombre de terminés.
+- **Exporter / Importer** : copie la sauvegarde dans le presse-papiers, ou restaure des fiches depuis un texte JSON.
 
 ## Où sont mes données ?
 
 Elles sont enregistrées dans un fichier JSON **privé de l'application**, sur le téléphone. Aucune connexion Internet n'est utilisée.
 
-> Attention : **désinstaller l'application efface ses données**. Une sauvegarde export/import pourra être ajoutée plus tard si tu en as besoin.
+> Attention : **désinstaller l'application efface ses données**. Avant toute réinstallation, utilise **Exporter** : la sauvegarde est copiée dans le presse-papiers, colle-la dans une note ou un e-mail pour la conserver, puis restaure-la avec **Importer**.
 
 ## Mettre à jour l'application plus tard
 
-1. Remplace les fichiers sur GitHub (mêmes étapes d'envoi).
-2. La compilation repart toute seule.
-3. Installe le nouvel APK **par-dessus** l'ancien. Si Android refuse (« application non installée »), il faudra désinstaller l'ancienne version… et tes données seront perdues : dans ce cas, ne désinstalle qu'après avoir ajouté la sauvegarde.
+Chaque compilation cloud signe l'APK avec une nouvelle clé de test : Android refuse alors la mise à jour par-dessus l'ancienne version.
+
+1. Dans l'application, appuie sur **Exporter** et colle la sauvegarde dans une note ou un e-mail.
+2. Désinstalle l'ancienne version, installe la nouvelle.
+3. Ouvre l'application, appuie sur **Importer**, colle la sauvegarde, valide.
+
+Ainsi tes fiches sont conservées d'une version à l'autre.
 
 ## Si la compilation échoue
 
