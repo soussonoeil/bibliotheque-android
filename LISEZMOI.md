@@ -2,6 +2,8 @@
 
 Application Android pour garder une trace des **séries**, **articles** et **vidéos** que tu regardes ou lis : titre, type, statut, **informations** (texte libre), **résumé** et une **vignette** (l'affiche du film ou de la série). La recherche, les filtres et les statistiques sont aussi de la partie.
 
+Un bouton **Compléter la fiche automatiquement** remplit les informations et le résumé à partir du titre : saisons, épisodes et suite pour une série ; année, durée et genre pour un film.
+
 Un bouton **Lire** ouvre un écran défilable pour les résumés longs, et les boutons **Exporter / Importer** permettent de sauvegarder les fiches par copier-coller.
 
 Les anciennes fiches (avec auteur, note, tags et avis) restent compatibles : les tags deviennent le texte d'Informations, l'avis devient le Résumé ; « Abandonné » devient « En attente ».
@@ -33,6 +35,7 @@ bibliotheque-android/
 ├── donnees.py               ← sauvegarde / lecture des données
 ├── vignettes.py             ← affiches : téléchargement, réduction, cache
 ├── affiches.py              ← recherche d'affiches (TVMaze, Wikipédia)
+├── fiches.py                ← remplissage automatique : infos et résumé
 ├── buildozer.spec           ← réglages de l'application Android
 ├── build-apk.yml            ← copie de secours du script de compilation
 ├── LISEZMOI.md              ← ce guide
@@ -86,6 +89,7 @@ bibliotheque-android/
 - **Modifier** sur une fiche : change ce que tu veux, puis **Enregistrer**.
 - **Lire** : ouvre un écran défilable avec le titre, les informations et le résumé complet (pratique pour les longs résumés).
 - **Vignette** : appuie sur **Chercher l'affiche** dans la fiche : l'application cherche à partir du titre et propose des affiches. L'affiche choisie apparaît dans la liste et dans l'écran Lire ; **Retirer** l'efface.
+- **Compléter la fiche** : appuie sur **Compléter la fiche automatiquement** : les informations et le résumé se remplissent tout seuls (voir plus bas).
 - **Supprimer** dans la fiche (une confirmation est demandée).
 - **Informations** : texte libre (thèmes, contexte, liens, détails…).
 - **Résumé** : ton avis en quelques lignes ; le champ grandit automatiquement avec le texte, et le formulaire défile.
@@ -93,6 +97,27 @@ bibliotheque-android/
 - **Recherche** : tape un mot ; **filtres Type / Statut** pour trier.
 - **Statistiques** en bas : nombre de contenus et nombre de terminés.
 - **Exporter / Importer** : copie la sauvegarde dans le presse-papiers, ou restaure des fiches depuis un texte JSON.
+
+## Remplir automatiquement les informations et le résumé
+
+1. Ouvre une fiche : **+ Ajouter un contenu**, ou **Lire → Modifier**.
+2. Écris le **titre**, et choisis le **type** (c'est lui qui décide de ce qui sera cherché).
+3. Appuie sur **Compléter la fiche automatiquement** (ou choisis d'abord l'affiche : le remplissage se fait alors tout seul).
+4. En une ou deux secondes, les champs se remplissent :
+
+| Type de fiche | Ce qui est écrit dans Informations | Résumé |
+|---|---|---|
+| **Série** | `Saisons : 3` · `Épisodes par saison : 10, 10, 10` · `Statut : En cours` · `Suite : Saison 3 à venir (pas encore de date)` | 2 à 3 phrases en français |
+| **Vidéo** (film) | `Année : 2017` · `Durée : 2 h 43` · `Genre : Science-fiction` | 2 à 3 phrases en français |
+| **Article** | — (rien à chercher) | 2 à 3 phrases en français si l'article existe |
+
+Bon à savoir :
+
+- **rien n'est jamais écrasé** : si un champ contient déjà du texte, il est laissé tel quel ;
+- les séries sont cherchées sur **TVMaze**, les films et les résumés sur **Wikipédia en français** — aucune clé, aucun compte, juste une connexion ;
+- pour une série étrangère, écris le **titre original** (« Breaking Bad » plutôt qu'une traduction) ;
+- « Suite » donne le statut réel : saison suivante annoncée, prochain épisode daté, série terminée, ou suite à déterminer — aucun site ne peut prédire une suite qui n'est pas annoncée ;
+- si une info manque dans les sources (durée d'un film, par exemple), la ligne n'est pas écrite plutôt que d'être inventée.
 
 ## Ajouter l'affiche d'un film ou d'une série
 
@@ -133,7 +158,7 @@ Ainsi tes fiches sont conservées d'une version à l'autre.
 
 La compilation utilise des versions épinglées volontairement (buildozer 1.5.0, python-for-android v2024.01.21, Python 3.11) : Kivy 2.3 ne supporte pas encore Python 3.14, qui est la version utilisée par défaut en 2026. Ne « mets pas à jour » ces versions sans raison.
 
-La version 1.1 ajoute **Pillow** (réduction des vignettes) aux `requirements`. Le cache de compilation étant calculé à partir de `buildozer.spec`, le premier lancement après ce changement **repart de zéro** (40 à 60 minutes) ; les suivants reprennent le cache (5 à 15 minutes).
+La version 1.1 a ajouté **Pillow** (réduction des vignettes) aux `requirements` ; la 1.2 ajoute le remplissage automatique (`fiches.py`, sans nouvelle dépendance). Le cache de compilation étant calculé à partir de `buildozer.spec`, chaque changement de version le renouvelle : compter **10 à 20 minutes** (la première compilation de toutes a pris 40 minutes, GitHub téléchargeait le SDK Android).
 
 Ouvre l'exécution rouge, clique sur l'étape « Construire l'APK », et envoie-moi les **20 dernières lignes** du journal : je corrige la configuration.
 

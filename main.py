@@ -3,6 +3,9 @@
 
 Champs : titre, type, statut, informations (texte libre), résumé et vignette
 (affiche facultative, récupérée depuis un lien https://).
+Un bouton « Compléter la fiche automatiquement » remplit les informations
+(saisons, épisodes, statut pour une série ; année, durée, genre pour un film)
+et le résumé, à partir du titre.
 Un écran de lecture défilable permet de lire les résumés longs, et deux
 boutons Exporter/Importer sauvegardent ou restaurent les fiches (copier-coller).
 """
@@ -35,6 +38,17 @@ from affiches import (
     url_tvmaze,
 )
 from donnees import STATUTS, TYPES, charger, element_normalise, sauvegarder
+from fiches import (
+    analyser_page,
+    analyser_serie,
+    choisir_serie,
+    lignes_film,
+    lignes_serie,
+    resume_lisible,
+    url_page,
+    url_recherche_serie,
+    url_serie,
+)
 from vignettes import chemin_cache, encoder
 
 FOND = (0.09, 0.10, 0.13, 1)
@@ -316,6 +330,9 @@ class Formulaire(Popup):
         )
         self.application = application
         self.contenu = contenu
+        self._en_cours = False
+        self.besoin_infos = True
+        self.besoin_resume = True
 
         type_initial = contenu["type"] if contenu else TYPES[0]
         statut_initial = contenu["statut"] if contenu else STATUTS[0]
@@ -412,7 +429,19 @@ class Formulaire(Popup):
         boutons_vignette.add_widget(self.bouton_retirer)
         champs.add_widget(boutons_vignette)
 
-        self.erreur = etiquette("", sp(12), ROUGE, dp(20))
+        self.bouton_completer = Button(
+            text="Compléter la fiche automatiquement",
+            size_hint_y=None,
+            height=dp(44),
+            background_normal="",
+            background_down="",
+            background_color=CARTE,
+            font_size=sp(13),
+        )
+        self.bouton_completer.bind(on_release=self._completer_fiche)
+        champs.add_widget(self.bouton_completer)
+
+        self.erreur = etiquette("", sp(12), ROUGE, dp(34))
         champs.add_widget(self.erreur)
 
         scroll.add_widget(champs)
@@ -769,6 +798,7 @@ class Formulaire(Popup):
             fenetre.dismiss()
             if texte:
                 self._definir_vignette(texte)
+                self._completer_fiche()
 
         garder.bind(on_release=adopter)
         retour.bind(on_release=lambda _bouton: apercu.dismiss())
@@ -885,6 +915,129 @@ class Formulaire(Popup):
         annuler.bind(on_release=fermer)
         valider.bind(on_release=telecharger)
         fenetre.open()
+
+    # -- remplissage automatique -------------------------------------------
+
+    def _message(self, texte, couleur=None):
+        self.erreur.color = couleur or GRIS
+        self.erreur.text = texte
+
+    def _fin_demande(self, message, couleur=None):
+        self._en_cours = False
+        self._message(message, couleur)
+
+    def _echec_fiche(self, _requete, erreur):
+        self._fin_demande(f"Recherche impossible : {str(erreur)[:40]}", ROUGE)
+
+    def _completer_fiche(self, *_args):
+        """Remplit informations et résumé sans jamais écraser un texte existant."""
+        if self._en_cours:
+            return
+        titre = (self.champ_titre.text or "").strip()
+        if not titre:
+            self._message("Écris d'abord un titre.", ROUGE)
+            return
+        self.besoin_infos = not (self.champ_informations.text or "").strip()
+        self.besoin_resume = not (self.champ_resume.text or "").strip()
+        if not self.besoin_infos and not self.besoin_resume:
+            self._message("Déjà rempli : je ne touche à rien.", GRIS)
+            return
+        self._en_cours = True
+        self._message("Recherche des informations…", GRIS)
+        if self.champ_type.text == "Série":
+            self._demander_serie(titre)
+        else:
+            self._demander_page(titre)
+
+    def _demander_serie(self, titre):
+        def reussi(_requete, resultat):
+            choix = choisir_serie(resultat, titre)
+            if not choix or not choix.get("id"):
+                self._demander_page(titre)
+                return
+            self._requete_fiche = UrlRequest(
+                url_serie(choix["id"]),
+                on_success=lambda _r, res: self._serie_recue(res, titre),
+                on_failure=self._echec_fiche,
+                on_error=self._echec_fiche,
+                timeout=20,
+                decode=False,
+                req_headers=ENTETES,
+            )
+
+        self._requete_fiche = UrlRequest(
+            url_recherche_serie(titre),
+            on_success=reussi,
+            on_failure=self._echec_fiche,
+            on_error=self._echec_fiche,
+            timeout=20,
+            decode=False,
+            req_headers=ENTETES,
+        )
+
+    def _serie_recue(self, resultat, titre):
+        fiche = analyser_serie(resultat)
+        lignes = lignes_serie(fiche)
+        if lignes and self.besoin_infos:
+            self.champ_informations.text = "\n".join(lignes)
+            self.besoin_infos = False
+        if not self.besoin_resume:
+            self._fin_demande("Informations complétées.", ACCENT)
+            return
+        self._demander_page(titre, serie=True)
+
+    def _demander_page(self, titre, serie=False):
+        def reussi(_requete, resultat):
+            if analyser_page(resultat) is None and serie:
+                self._requete_fiche = UrlRequest(
+                    url_page(f"{titre} (série télévisée)"),
+                    on_success=lambda _r, res: self._page_recue(res, serie),
+                    on_failure=self._echec_fiche,
+                    on_error=self._echec_fiche,
+                    timeout=20,
+                    decode=False,
+                    req_headers=ENTETES,
+                )
+                return
+            self._page_recue(resultat, serie)
+
+        self._requete_fiche = UrlRequest(
+            url_page(titre),
+            on_success=reussi,
+            on_failure=self._echec_fiche,
+            on_error=self._echec_fiche,
+            timeout=20,
+            decode=False,
+            req_headers=ENTETES,
+        )
+
+    def _page_recue(self, resultat, serie=False):
+        page = analyser_page(resultat)
+        if page is None:
+            if serie:
+                self._fin_demande("Informations complétées (pas de résumé).", ACCENT)
+            else:
+                self._fin_demande("Rien trouvé pour ce titre.", ROUGE)
+            return
+        rempli = False
+        if not serie and self.besoin_infos:
+            lignes = lignes_film(page)
+            if lignes:
+                self.champ_informations.text = "\n".join(lignes)
+                self.besoin_infos = False
+                rempli = True
+        if self.besoin_resume:
+            resume = resume_lisible(page)
+            if resume:
+                self.champ_resume.text = resume
+                self.besoin_resume = False
+                rempli = True
+        if rempli:
+            self._fin_demande("Fiche complétée.", ACCENT)
+        elif serie:
+            self._fin_demande("Informations complétées (pas de résumé).", ACCENT)
+        else:
+            self._fin_demande("Aucune information trouvée pour ce titre.", ROUGE)
 
     def _enregistrer(self, *_args):
         titre = self.champ_titre.text.strip()
