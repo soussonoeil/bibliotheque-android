@@ -1,6 +1,6 @@
 # Ma bibliothèque — version Android (APK)
 
-Application Android pour garder une trace des **séries**, **articles** et **vidéos** que tu regardes ou lis : titre, type, statut, **informations** (texte libre) et **résumé**. La recherche, les filtres et les statistiques sont aussi de la partie.
+Application Android pour garder une trace des **séries**, **articles** et **vidéos** que tu regardes ou lis : titre, type, statut, **informations** (texte libre), **résumé** et une **vignette** (l'affiche du film ou de la série). La recherche, les filtres et les statistiques sont aussi de la partie.
 
 Un bouton **Lire** ouvre un écran défilable pour les résumés longs, et les boutons **Exporter / Importer** permettent de sauvegarder les fiches par copier-coller.
 
@@ -31,6 +31,8 @@ Le compte GitHub est le même sur les deux appareils : tu peux tout préparer su
 bibliotheque-android/
 ├── main.py                  ← l'application (interface Kivy)
 ├── donnees.py               ← sauvegarde / lecture des données
+├── vignettes.py             ← affiches : téléchargement, réduction, cache
+├── affiches.py              ← recherche d'affiches (TVMaze, Wikipédia)
 ├── buildozer.spec           ← réglages de l'application Android
 ├── build-apk.yml            ← copie de secours du script de compilation
 ├── LISEZMOI.md              ← ce guide
@@ -83,6 +85,7 @@ bibliotheque-android/
 - **+ Ajouter un contenu** : ouvre la fiche (seul le titre est obligatoire).
 - **Modifier** sur une fiche : change ce que tu veux, puis **Enregistrer**.
 - **Lire** : ouvre un écran défilable avec le titre, les informations et le résumé complet (pratique pour les longs résumés).
+- **Vignette** : appuie sur **Chercher l'affiche** dans la fiche : l'application cherche à partir du titre et propose des affiches. L'affiche choisie apparaît dans la liste et dans l'écran Lire ; **Retirer** l'efface.
 - **Supprimer** dans la fiche (une confirmation est demandée).
 - **Informations** : texte libre (thèmes, contexte, liens, détails…).
 - **Résumé** : ton avis en quelques lignes ; le champ grandit automatiquement avec le texte, et le formulaire défile.
@@ -91,9 +94,28 @@ bibliotheque-android/
 - **Statistiques** en bas : nombre de contenus et nombre de terminés.
 - **Exporter / Importer** : copie la sauvegarde dans le presse-papiers, ou restaure des fiches depuis un texte JSON.
 
+## Ajouter l'affiche d'un film ou d'une série
+
+1. Ouvre la fiche : **+ Ajouter un contenu**, ou **Lire → Modifier** pour une fiche existante.
+2. Appuie sur **Chercher l'affiche** : le titre de la fiche est déjà dans le champ de recherche.
+3. La liste des propositions arrive en quelques secondes. Si le résultat ne correspond pas, corrige le titre (essaie le **titre original**, en anglais par exemple) puis **Rechercher**.
+4. Touche la bonne proposition : l'affiche s'affiche en grand. Appuie sur **Utiliser cette affiche** (ou **Autre résultat** pour revenir à la liste).
+5. Appuie sur **Enregistrer** pour garder la fiche.
+
+À savoir :
+
+- **aucun compte, aucune clé** : l'application interroge deux catalogues publics gratuits — TVMaze pour les séries (vraies affiches) et Wikipédia pour les films (l'image de l'article : l'affiche le plus souvent, parfois le logo du titre) ;
+- il faut une **connexion Internet** au moment de la recherche ;
+- si rien ne sort, la fenêtre propose **Coller un lien** : copie l'adresse d'une image dans Chrome (appui long → *Copier l'adresse de l'image*) et colle-la ;
+- l'image retenue est **réduite automatiquement** (environ 360 px de large, 10 à 60 Ko) ;
+- la vignette est enregistrée **dans le fichier JSON**, donc **Exporter / Importer** la transporte comme le reste ;
+- les liens `http://` ne sont pas acceptés (Android les bloque) : utilise une adresse `https://`.
+
 ## Où sont mes données ?
 
-Elles sont enregistrées dans un fichier JSON **privé de l'application**, sur le téléphone. Aucune connexion Internet n'est utilisée.
+Elles sont enregistrées dans un fichier JSON **privé de l'application**, sur le téléphone. Aucune connexion Internet n'est utilisée en dehors du téléchargement des vignettes.
+
+> Les affiches sont **dans le même fichier JSON** que les fiches : la sauvegarde Exporter / Importer les contient donc aussi (compte 10 à 60 Ko par vignette).
 
 > Attention : **désinstaller l'application efface ses données**. Avant toute réinstallation, utilise **Exporter** : la sauvegarde est copiée dans le presse-papiers, colle-la dans une note ou un e-mail pour la conserver, puis restaure-la avec **Importer**.
 
@@ -110,6 +132,8 @@ Ainsi tes fiches sont conservées d'une version à l'autre.
 ## Si la compilation échoue
 
 La compilation utilise des versions épinglées volontairement (buildozer 1.5.0, python-for-android v2024.01.21, Python 3.11) : Kivy 2.3 ne supporte pas encore Python 3.14, qui est la version utilisée par défaut en 2026. Ne « mets pas à jour » ces versions sans raison.
+
+La version 1.1 ajoute **Pillow** (réduction des vignettes) aux `requirements`. Le cache de compilation étant calculé à partir de `buildozer.spec`, le premier lancement après ce changement **repart de zéro** (40 à 60 minutes) ; les suivants reprennent le cache (5 à 15 minutes).
 
 Ouvre l'exécution rouge, clique sur l'étape « Construire l'APK », et envoie-moi les **20 dernières lignes** du journal : je corrige la configuration.
 

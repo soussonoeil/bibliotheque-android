@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """Ma bibliothèque — version Android (Kivy).
 
-Champs : titre, type, statut, informations (texte libre) et résumé.
+Champs : titre, type, statut, informations (texte libre), résumé et vignette
+(affiche facultative, récupérée depuis un lien https://).
 Un écran de lecture défilable permet de lire les résumés longs, et deux
 boutons Exporter/Importer sauvegardent ou restaurent les fiches (copier-coller).
 """
@@ -15,15 +16,26 @@ from kivy.core.clipboard import Clipboard
 from kivy.core.window import Window
 from kivy.graphics import Color, RoundedRectangle
 from kivy.metrics import dp, sp
+from kivy.network.urlrequest import UrlRequest
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
+from kivy.uix.image import Image as ImageKivy
 from kivy.uix.label import Label
 from kivy.uix.popup import Popup
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.spinner import Spinner
 from kivy.uix.textinput import TextInput
 
+from affiches import (
+    analyser,
+    analyser_tvmaze,
+    libelle,
+    trier,
+    url_recherche,
+    url_tvmaze,
+)
 from donnees import STATUTS, TYPES, charger, element_normalise, sauvegarder
+from vignettes import chemin_cache, encoder
 
 FOND = (0.09, 0.10, 0.13, 1)
 CARTE = (0.15, 0.17, 0.22, 1)
@@ -33,6 +45,12 @@ GRIS = (0.63, 0.66, 0.72, 1)
 RESUME = (0.80, 0.82, 0.86, 1)
 ACCENT = (0.30, 0.55, 1.0, 1)
 ROUGE = (0.88, 0.30, 0.30, 1)
+
+# Certains services refusent les requêtes sans navigateur : on s'annonce.
+ENTETES = {
+    "User-Agent": "Mozilla/5.0 (Linux; Android) MaBibliotheque/1.1",
+    "Accept": "application/json,image/*,*/*;q=0.8",
+}
 
 
 def etiquette(contenu, taille, couleur, hauteur, centree=False, couper=False):
@@ -81,9 +99,9 @@ class LabelTexte(Label):
 
 
 class Carte(BoxLayout):
-    """Une ligne de la bibliothèque : titre, type, informations, résumé."""
+    """Une ligne de la bibliothèque : vignette, titre, type, informations, résumé."""
 
-    def __init__(self, contenu, ouvrir, **kwargs):
+    def __init__(self, contenu, ouvrir, dossier_vignettes, **kwargs):
         super().__init__(
             orientation="horizontal",
             size_hint_y=None,
@@ -97,6 +115,19 @@ class Carte(BoxLayout):
             Color(*CARTE)
             self.fond = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(12)])
         self.bind(pos=self._placer, size=self._placer)
+
+        vignette = chemin_cache(contenu.get("vignette", ""), dossier_vignettes)
+        if vignette:
+            colonne_image = BoxLayout(
+                orientation="vertical",
+                size_hint=(None, 1),
+                width=dp(68),
+                padding=[0, dp(10), 0, dp(10)],
+            )
+            colonne_image.add_widget(
+                ImageKivy(source=str(vignette), fit_mode="cover", allow_stretch=True)
+            )
+            self.add_widget(colonne_image)
 
         colonne = BoxLayout(orientation="vertical", spacing=dp(1))
         colonne.add_widget(
@@ -180,6 +211,16 @@ class Lecteur(Popup):
         boite.add_widget(
             LabelTexte(f"{contenu['type']} · {contenu['statut']}", sp(13), GRIS)
         )
+        vignette = chemin_cache(contenu.get("vignette", ""), application.dossier_vignettes)
+        if vignette:
+            boite.add_widget(
+                ImageKivy(
+                    source=str(vignette),
+                    fit_mode="contain",
+                    size_hint_y=None,
+                    height=dp(240),
+                )
+            )
         boite.add_widget(LabelTexte("Informations", sp(12), ACCENT))
         boite.add_widget(LabelTexte(contenu["informations"] or "—", sp(13), GRIS))
         boite.add_widget(LabelTexte("Résumé", sp(12), ACCENT))
@@ -336,6 +377,41 @@ class Formulaire(Popup):
         )
         champs.add_widget(self.champ_resume)
 
+        champs.add_widget(etiquette("Vignette", sp(12), GRIS, dp(18)))
+        self.vignette = contenu.get("vignette", "") if contenu else ""
+        self.apercu = BoxLayout(
+            orientation="vertical", size_hint_y=None, height=dp(150)
+        )
+        self.apercu.add_widget(self._apercu_vignette())
+        champs.add_widget(self.apercu)
+        boutons_vignette = BoxLayout(
+            orientation="horizontal", size_hint_y=None, height=dp(42), spacing=dp(8)
+        )
+        self.bouton_choisir = Button(
+            text="Chercher l'affiche",
+            background_normal="",
+            background_down="",
+            background_color=CARTE,
+            font_size=sp(13),
+        )
+        self.bouton_choisir.bind(on_release=self._chercher_affiche)
+        self.bouton_retirer = Button(
+            text="Retirer",
+            size_hint=(None, 1),
+            width=dp(96),
+            background_normal="",
+            background_down="",
+            background_color=ROUGE,
+            font_size=sp(13),
+        )
+        self.bouton_retirer.bind(
+            on_release=lambda _bouton: self._definir_vignette("")
+        )
+        self.bouton_retirer.disabled = not self.vignette
+        boutons_vignette.add_widget(self.bouton_choisir)
+        boutons_vignette.add_widget(self.bouton_retirer)
+        champs.add_widget(boutons_vignette)
+
         self.erreur = etiquette("", sp(12), ROUGE, dp(20))
         champs.add_widget(self.erreur)
 
@@ -429,6 +505,387 @@ class Formulaire(Popup):
         zone.bind(minimum_height=ajuster)
         return zone
 
+    # -- vignette ----------------------------------------------------------
+
+    def _apercu_vignette(self):
+        """Image de prévisualisation, ou une phrase d'aide si elle est absente."""
+        texte = self.vignette
+        chemin = chemin_cache(texte, self.application.dossier_vignettes)
+        if chemin:
+            return ImageKivy(source=str(chemin), fit_mode="contain")
+        return etiquette(
+            "Aucune vignette.\nAppuie sur « Chercher l'affiche » : le titre de la "
+            "fiche sert de recherche.",
+            sp(11.5),
+            GRIS,
+            dp(150),
+            centree=True,
+        )
+
+    def _definir_vignette(self, texte):
+        self.vignette = texte
+        self.apercu.clear_widgets()
+        self.apercu.add_widget(self._apercu_vignette())
+        self.bouton_retirer.disabled = not texte
+
+    def _chercher_affiche(self, *_args):
+        """Cherche l'affiche sur Internet à partir du titre, puis la propose."""
+        titre_fiche = (self.champ_titre.text or "").strip()
+        sources = (
+            ["tvmaze", "fr", "en"]
+            if self.champ_type.text == "Série"
+            else ["fr", "en"]
+        )
+
+        racine = BoxLayout(
+            orientation="vertical",
+            spacing=dp(6),
+            padding=[dp(10), dp(8), dp(10), dp(8)],
+        )
+        zone = TextInput(
+            text=titre_fiche,
+            hint_text="Titre du film ou de la série",
+            multiline=False,
+            size_hint_y=None,
+            height=dp(44),
+            font_size=sp(13),
+            background_color=CHAMP,
+            foreground_color=TEXTE,
+            cursor_color=ACCENT,
+            padding=[dp(8), dp(10)],
+        )
+        racine.add_widget(zone)
+        rechercher = Button(
+            text="Rechercher",
+            size_hint_y=None,
+            height=dp(44),
+            background_normal="",
+            background_down="",
+            background_color=ACCENT,
+            font_size=sp(14),
+        )
+        racine.add_widget(rechercher)
+        etat = etiquette("", sp(11.5), GRIS, dp(20), centree=True)
+        racine.add_widget(etat)
+        liste = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(6))
+        liste.bind(minimum_height=liste.setter("height"))
+        scroll = ScrollView(bar_width=dp(3), bar_color=ACCENT)
+        scroll.add_widget(liste)
+        racine.add_widget(scroll)
+
+        pied = BoxLayout(
+            orientation="horizontal", size_hint_y=None, height=dp(44), spacing=dp(8)
+        )
+        lien = Button(
+            text="Coller un lien",
+            background_normal="",
+            background_down="",
+            background_color=CARTE,
+            font_size=sp(13),
+        )
+        fermer = Button(
+            text="Fermer",
+            background_normal="",
+            background_down="",
+            background_color=CARTE,
+            font_size=sp(13),
+        )
+        pied.add_widget(lien)
+        pied.add_widget(fermer)
+        racine.add_widget(pied)
+
+        fenetre = Popup(
+            title="Chercher l'affiche",
+            content=racine,
+            size_hint=(0.95, 0.85),
+            background_color=FOND,
+            separator_color=ACCENT,
+            title_size=sp(16),
+        )
+
+        def ajouter(propositions):
+            liste.clear_widgets()
+            for proposition in propositions[:10]:
+                bouton = Button(
+                    text=libelle(proposition),
+                    halign="left",
+                    valign="middle",
+                    size_hint_y=None,
+                    height=dp(66),
+                    background_normal="",
+                    background_down="",
+                    background_color=CARTE,
+                    font_size=sp(11.5),
+                )
+
+                def ajuster(instance, *_args):
+                    instance.text_size = (
+                        max(dp(20), instance.width - dp(16)),
+                        max(dp(20), instance.height - dp(8)),
+                    )
+
+                bouton.bind(size=ajuster)
+                bouton.bind(
+                    on_release=lambda _bouton, p=proposition: self._apercu_affiche(
+                        p, fenetre
+                    )
+                )
+                liste.add_widget(bouton)
+
+        def echoue(_requete, erreur):
+            etat.color = ROUGE
+            etat.text = f"Recherche impossible : {erreur}"
+
+        def recu(resultat, source, position):
+            if source == "tvmaze":
+                propositions = analyser_tvmaze(resultat)
+            else:
+                propositions = analyser(resultat, source)
+            propositions = [p for p in propositions if p["image"]]
+            if propositions:
+                propositions = trier(propositions, zone.text.strip() or titre_fiche)
+                etat.color = GRIS
+                etat.text = f"{len(propositions)} affiche(s) — touche pour voir"
+                ajouter(propositions)
+                return
+            etape(position + 1)
+
+        def etape(position):
+            if position >= len(sources):
+                etat.color = ROUGE
+                etat.text = "Aucune affiche trouvée : essaie un autre titre."
+                return
+            source = sources[position]
+            terme = zone.text.strip() or titre_fiche
+            if not terme:
+                etat.color = ROUGE
+                etat.text = "Écris d'abord un titre à rechercher."
+                return
+            etat.color = GRIS
+            etat.text = "Recherche en cours…" if position == 0 else "Recherche sur Wikipédia…"
+            adresse = url_tvmaze(terme) if source == "tvmaze" else url_recherche(terme, source)
+            self._requete_affiche = UrlRequest(
+                adresse,
+                on_success=lambda _requete, resultat: recu(resultat, source, position),
+                on_failure=echoue,
+                on_error=echoue,
+                timeout=20,
+                decode=False,
+                req_headers=ENTETES,
+            )
+
+        def lancer(*_args):
+            liste.clear_widgets()
+            etape(0)
+
+        def vers_lien(*_args):
+            fenetre.dismiss()
+            self._choisir_vignette()
+
+        rechercher.bind(on_release=lancer)
+        lien.bind(on_release=vers_lien)
+        fermer.bind(on_release=lambda _bouton: fenetre.dismiss())
+        fenetre.open()
+        if titre_fiche:
+            lancer()
+
+    def _apercu_affiche(self, proposition, fenetre):
+        """Télécharge l'affiche choisie et la montre avant de l'adopter."""
+        contenu = BoxLayout(
+            orientation="vertical",
+            spacing=dp(8),
+            padding=[dp(10), dp(8), dp(10), dp(8)],
+        )
+        contenu.add_widget(
+            etiquette(
+                proposition["titre"], sp(13), TEXTE, dp(34), centree=True, couper=True
+            )
+        )
+        cadre = BoxLayout(orientation="vertical")
+        image = ImageKivy(source="", fit_mode="contain")
+        cadre.add_widget(image)
+        contenu.add_widget(cadre)
+        message = etiquette(
+            "Téléchargement de l'affiche…", sp(11.5), GRIS, dp(20), centree=True
+        )
+        contenu.add_widget(message)
+
+        boutons = BoxLayout(
+            orientation="horizontal", size_hint_y=None, height=dp(48), spacing=dp(8)
+        )
+        retour = Button(
+            text="Autre résultat",
+            background_normal="",
+            background_down="",
+            background_color=CARTE,
+            font_size=sp(13),
+        )
+        garder = Button(
+            text="Utiliser cette affiche",
+            background_normal="",
+            background_down="",
+            background_color=ACCENT,
+            font_size=sp(13),
+            disabled=True,
+        )
+        boutons.add_widget(retour)
+        boutons.add_widget(garder)
+        contenu.add_widget(boutons)
+
+        apercu = Popup(
+            title="Aperçu de l'affiche",
+            content=contenu,
+            size_hint=(0.92, 0.86),
+            background_color=FOND,
+            separator_color=ACCENT,
+            title_size=sp(16),
+        )
+        choix = {"texte": ""}
+
+        def reussi(_requete, resultat):
+            try:
+                texte = encoder(resultat)
+            except ValueError as erreur:
+                message.color = ROUGE
+                message.text = str(erreur)
+                return
+            chemin = chemin_cache(texte, self.application.dossier_vignettes)
+            if not chemin:
+                message.color = ROUGE
+                message.text = "Affiche illisible."
+                return
+            choix["texte"] = texte
+            image.source = str(chemin)
+            message.text = ""
+            garder.disabled = False
+
+        def echoue(_requete, erreur):
+            message.color = ROUGE
+            message.text = f"Téléchargement impossible : {erreur}"
+
+        def adopter(*_args):
+            texte = choix["texte"]
+            apercu.dismiss()
+            fenetre.dismiss()
+            if texte:
+                self._definir_vignette(texte)
+
+        garder.bind(on_release=adopter)
+        retour.bind(on_release=lambda _bouton: apercu.dismiss())
+        self._requete_affiche = UrlRequest(
+            proposition["image"],
+            on_success=reussi,
+            on_failure=echoue,
+            on_error=echoue,
+            timeout=25,
+            decode=False,
+            req_headers=ENTETES,
+        )
+        apercu.open()
+
+    def _choisir_vignette(self, *_args):
+        racine = BoxLayout(
+            orientation="vertical",
+            spacing=dp(8),
+            padding=[dp(10), dp(8), dp(10), dp(8)],
+        )
+        racine.add_widget(
+            etiquette(
+                "Colle l'adresse (https://) d'une affiche.\n"
+                "Dans Chrome : appui long sur l'image → « Copier l'adresse de l'image ».",
+                sp(11.5),
+                GRIS,
+                dp(52),
+            )
+        )
+        zone = TextInput(
+            text="",
+            hint_text="https://…/affiche.jpg",
+            multiline=False,
+            size_hint_y=None,
+            height=dp(44),
+            font_size=sp(13),
+            background_color=CHAMP,
+            foreground_color=TEXTE,
+            cursor_color=ACCENT,
+            padding=[dp(8), dp(10)],
+        )
+        racine.add_widget(zone)
+        etat = etiquette("", sp(12), ACCENT, dp(24), centree=True)
+        racine.add_widget(etat)
+
+        boutons = BoxLayout(
+            orientation="horizontal", size_hint_y=None, height=dp(48), spacing=dp(8)
+        )
+        annuler = Button(
+            text="Annuler",
+            background_normal="",
+            background_down="",
+            background_color=CARTE,
+            font_size=sp(14),
+        )
+        valider = Button(
+            text="Télécharger",
+            background_normal="",
+            background_down="",
+            background_color=ACCENT,
+            font_size=sp(14),
+        )
+        boutons.add_widget(annuler)
+        boutons.add_widget(valider)
+        racine.add_widget(boutons)
+
+        fenetre = Popup(
+            title="Vignette",
+            content=racine,
+            size_hint=(0.95, 0.6),
+            background_color=FOND,
+            separator_color=ACCENT,
+            title_size=sp(16),
+        )
+
+        def fermer(*_args):
+            fenetre.dismiss()
+
+        def reussi(_requete, resultat):
+            try:
+                texte = encoder(resultat)
+            except ValueError as erreur:
+                etat.color = ROUGE
+                etat.text = str(erreur)
+                valider.disabled = False
+                return
+            fenetre.dismiss()
+            self._definir_vignette(texte)
+
+        def echoue(_requete, erreur):
+            etat.color = ROUGE
+            etat.text = f"Téléchargement impossible : {erreur}"
+            valider.disabled = False
+
+        def telecharger(*_args):
+            url = zone.text.strip()
+            if not url.lower().startswith("https://"):
+                etat.color = ROUGE
+                etat.text = "L'adresse doit commencer par https:// (les liens http:// sont bloqués)."
+                return
+            etat.color = ACCENT
+            etat.text = "Téléchargement en cours…"
+            valider.disabled = True
+            self._requete_vignette = UrlRequest(
+                url,
+                on_success=reussi,
+                on_failure=echoue,
+                on_error=echoue,
+                timeout=25,
+                decode=False,
+                req_headers=ENTETES,
+            )
+
+        annuler.bind(on_release=fermer)
+        valider.bind(on_release=telecharger)
+        fenetre.open()
+
     def _enregistrer(self, *_args):
         titre = self.champ_titre.text.strip()
         if not titre:
@@ -442,6 +899,7 @@ class Formulaire(Popup):
             "statut": statut_choisi if statut_choisi in STATUTS else STATUTS[0],
             "informations": self.champ_informations.text.strip(),
             "resume": self.champ_resume.text.strip(),
+            "vignette": self.vignette,
         }
         self.dismiss()
         self.application.enregistrer(donnees, self.contenu)
@@ -468,6 +926,8 @@ class Bibliotheque(App):
         base = self.user_data_dir or str(Path.home())
         self.chemin = Path(base) / "bibliotheque.json"
         self.chemin.parent.mkdir(parents=True, exist_ok=True)
+        self.dossier_vignettes = Path(base) / "vignettes"
+        self.dossier_vignettes.mkdir(parents=True, exist_ok=True)
         self.contenus = charger(self.chemin)
         self.filtre_type = "Tous"
         self.filtre_statut = "Tous"
@@ -615,7 +1075,9 @@ class Bibliotheque(App):
         self.conteneur.clear_widgets()
         if affiches:
             for contenu in affiches:
-                self.conteneur.add_widget(Carte(contenu, self._lire))
+                self.conteneur.add_widget(
+                    Carte(contenu, self._lire, self.dossier_vignettes)
+                )
         else:
             if self.contenus:
                 message = (

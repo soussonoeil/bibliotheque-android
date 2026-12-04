@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """Stockage des contenus de la bibliothèque (sans interface graphique).
 
-Nouveau schéma : titre, type, statut, informations, resume.
+Schéma : titre, type, statut, informations, resume et vignette (affiche
+facultative, en URI « data:image/…;base64,… »).
 Les anciennes fiches (auteur, note, tags, avis) restent lisibles :
 les tags deviennent le texte d'« informations », l'avis devient le « résumé ».
 """
@@ -11,6 +12,8 @@ import os
 import time
 import uuid
 from pathlib import Path
+
+from vignettes import est_valide
 
 TYPES = ["Série", "Article", "Vidéo"]
 STATUTS = ["À voir", "En cours", "Terminé", "En attente"]
@@ -45,6 +48,9 @@ def element_normalise(brut):
         resume = brut.get("avis", "")
     resume = str(resume).strip()
 
+    vignette = brut.get("vignette")
+    vignette = vignette if isinstance(vignette, str) and est_valide(vignette) else ""
+
     return {
         "id": str(brut.get("id") or uuid.uuid4().hex),
         "titre": titre,
@@ -52,6 +58,7 @@ def element_normalise(brut):
         "statut": statut if statut in STATUTS else STATUTS[0],
         "informations": informations,
         "resume": resume,
+        "vignette": vignette,
     }
 
 
